@@ -9,6 +9,14 @@
 - **从文件选择**：可以上传「文件」App 里的照片和视频。
 - **导入电脑端配置**：直接导入 Windows 版 gotohp 的 `gotohp.config`，保留账号和上传设置。应用还提供「复制登录地址」和电脑端登录说明。
 
+## 实机截图
+
+以下是 **iPhone 12 Pro（iOS 15.7）** 的实机运行画面。点击图片可查看原尺寸。
+
+| 上传首页 | 连接 Google Photos | 上传设置 |
+| :---: | :---: | :---: |
+| [<img src="docs/screenshots/upload-home.png" alt="上传首页" width="230">](docs/screenshots/upload-home.png) | [<img src="docs/screenshots/google-photos-sign-in.png" alt="连接 Google Photos" width="230">](docs/screenshots/google-photos-sign-in.png) | [<img src="docs/screenshots/upload-settings.png" alt="上传设置" width="230">](docs/screenshots/upload-settings.png) |
+
 ## 安装与使用
 
 应用面向 **iOS 15.0 及以上的 arm64 设备**，安装还需要设备和系统版本支持 [TrollStore](https://github.com/opa334/TrollStore)。早期版本已在 iPhone 12 Pro（iOS 15.7）安装；v0.12.0 的原件上传、iCloud 与实况照片流程仍待真机验证。
