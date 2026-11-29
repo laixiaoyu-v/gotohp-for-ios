@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!--
+		Intentionally empty. TrollStore re-signs the IPA with its own fake-root
+		signature at install time. Do NOT add get-task-allow, dynamic-codesigning,
+		com.apple.private.cs.debugger or com.apple.private.skip-library-validation:
+		they are banned on A12+ devices running iOS 15 and cause an instant crash.
+	-->
+</dict>
+</plist>

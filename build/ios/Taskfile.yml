@@ -1,0 +1,295 @@
+version: '3'
+
+includes:
+  common: ../Taskfile.yml
+
+# TrollStore build notes:
+#   - IOS_PLATFORM=device is required for a real iPhone IPA.
+#   - CODESIGN_IDENTITY="-" (ad-hoc) is enough because TrollStore re-signs on install.
+#   - TROLLSTORE=true signs the packaged binary with ldid before zipping the IPA.
+vars:
+  BUNDLE_ID: '{{.BUNDLE_ID | default "com.gotohp.private.ios"}}'
+  IOS_PLATFORM: '{{.IOS_PLATFORM | default "device"}}'
+  MIN_IOS_VERSION: '{{.MIN_IOS_VERSION | default "15.0"}}'
+  IOS_SDK: '{{if eq .IOS_PLATFORM "device"}}iphoneos{{else}}iphonesimulator{{end}}'
+  IOS_TARGET: 'arm64-apple-ios{{.MIN_IOS_VERSION}}{{if ne .IOS_PLATFORM "device"}}-simulator{{end}}'
+  IOS_VERSION_MIN_FLAG: '{{if eq .IOS_PLATFORM "device"}}-miphoneos-version-min={{.MIN_IOS_VERSION}}{{else}}-mios-simulator-version-min={{.MIN_IOS_VERSION}}{{end}}'
+  CODESIGN_IDENTITY: '{{.CODESIGN_IDENTITY | default "-"}}'
+  PROVISIONING_PROFILE: '{{.PROVISIONING_PROFILE | default ""}}'
+  ENTITLEMENTS_FILE: '{{.ENTITLEMENTS_FILE | default "build/ios/entitlements.plist"}}'
+
+tasks:
+  install:deps:
+    summary: Check and install iOS development dependencies
+    cmds:
+      - go run build/ios/scripts/deps/install_deps.go
+    env:
+      TASK_FORCE_YES: '{{if .YES}}true{{else}}false{{end}}'
+    prompt: This will check and install iOS development dependencies. Continue?
+
+  build:
+    summary: Creates a build of the application for iOS
+    deps:
+      - task: generate:ios:overlay
+      - task: generate:ios:xcode
+      - task: generate:ios:bindings
+        vars:
+          BUILD_FLAGS:
+            ref: .BINDINGS_BUILD_FLAGS
+      - task: common:install:frontend:deps
+      - task: common:generate:icons
+    cmds:
+      # Use the bindings generated for iOS above. The common build task would
+      # start a second generator that cleans the same output directory.
+      - task: common:frontend:run
+        vars:
+          SCRIPT: '{{if eq .DEV "true"}}build:dev{{else}}build{{end}}'
+      - echo "Building iOS app {{.APP_NAME}} ({{.IOS_PLATFORM}})..."
+      - go build -buildmode=c-archive -overlay build/ios/xcode/overlay.json {{.BUILD_FLAGS}} -o {{.OUTPUT}}.a
+      - |
+        if [ "{{.PRODUCTION}}" = "true" ]; then
+          python3 build/ios/collect-licenses.py "{{.OUTPUT}}-THIRD-PARTY-LICENSES.md"
+        fi
+    vars:
+      BUILD_FLAGS: '{{if eq .PRODUCTION "true"}}-tags production,ios -trimpath -buildvcs=false -ldflags="-w -s"{{else}}-tags ios,debug -buildvcs=false -gcflags=all="-l"{{end}}'
+      # Bindings generation must not see the cgo photo-picker bridge; the
+      # `bindings` tag excludes photo_picker_ios.go during that pass.
+      BINDINGS_BUILD_FLAGS: '{{if eq .PRODUCTION "true"}}-tags production,ios,bindings -trimpath -buildvcs=false -ldflags="-w -s"{{else}}-tags ios,debug,bindings -buildvcs=false -gcflags=all="-l"{{end}}'
+      DEFAULT_OUTPUT: '{{.BIN_DIR}}/{{.APP_NAME}}'
+      OUTPUT: '{{ .OUTPUT | default .DEFAULT_OUTPUT }}'
+      SDK_PATH:
+        sh: xcrun --sdk {{.IOS_SDK}} --show-sdk-path
+    env:
+      GOOS: ios
+      CGO_ENABLED: 1
+      GOARCH: '{{.ARCH | default "arm64"}}'
+      PRODUCTION: '{{.PRODUCTION | default "false"}}'
+      CGO_CFLAGS: '-isysroot {{.SDK_PATH}} -target {{.IOS_TARGET}} {{.IOS_VERSION_MIN_FLAG}}'
+      CGO_LDFLAGS: '-isysroot {{.SDK_PATH}} -target {{.IOS_TARGET}}'
+
+  package:
+    summary: Packages a production build of the application into a `.app` bundle
+    deps:
+      - task: build
+        vars:
+          PRODUCTION: "true"
+    cmds:
+      - task: compile:ios:link
+      - task: create:app:bundle
+
+  package:ipa:
+    summary: Packages a production build into an .ipa
+    deps:
+      - task: package
+    cmds:
+      - |
+        set -eu
+        STAGING=$(mktemp -d "{{.BIN_DIR}}/ipa.XXXXXX")
+        trap 'rm -rf "$STAGING"' EXIT
+        mkdir "$STAGING/Payload"
+        cp -R "{{.BIN_DIR}}/{{.APP_NAME}}.app" "$STAGING/Payload/"
+        if [ "{{.TROLLSTORE}}" = "true" ]; then
+          ldid -S"{{.ENTITLEMENTS_FILE}}" "$STAGING/Payload/{{.APP_NAME}}.app/{{.APP_NAME | lower}}"
+        fi
+        (cd "$STAGING" && zip -qry "{{.APP_NAME}}.ipa" Payload)
+        mv -f "$STAGING/{{.APP_NAME}}.ipa" "{{.BIN_DIR}}/{{.APP_NAME}}.ipa"
+      - echo "Created {{.BIN_DIR}}/{{.APP_NAME}}.ipa"
+
+  compile:ios:link:
+    internal: true
+    summary: Link the iOS executable from the Go archive and main.m
+    vars:
+      SDK_PATH:
+        sh: xcrun --sdk {{.IOS_SDK}} --show-sdk-path
+    cmds:
+      - |
+        MAIN_M=build/ios/xcode/main/main.m
+        PHOTO_PICKER_M=build/ios/photos_picker.m
+        xcrun -sdk {{.IOS_SDK}} clang \
+          -target {{.IOS_TARGET}} \
+          -isysroot {{.SDK_PATH}} \
+          -framework Foundation -framework UIKit -framework WebKit \
+          -framework Security -framework CoreFoundation \
+          -framework UniformTypeIdentifiers -framework PhotosUI -framework Photos \
+          -lresolv \
+          -o "{{.BIN_DIR}}/{{.APP_NAME | lower}}" \
+          "$MAIN_M" "$PHOTO_PICKER_M" -Wl,-force_load,"{{.BIN_DIR}}/{{.APP_NAME}}.a"
+
+  create:app:bundle:
+    summary: Creates an iOS `.app` bundle
+    cmds:
+      - rm -rf "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+      - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME | lower}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/"
+      - cp build/ios/Info.plist "{{.BIN_DIR}}/{{.APP_NAME}}.app/"
+      - cp LICENSE "{{.BIN_DIR}}/{{.APP_NAME}}.app/"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME}}-THIRD-PARTY-LICENSES.md" "{{.BIN_DIR}}/{{.APP_NAME}}.app/THIRD-PARTY-LICENSES.md"
+      - |
+        if [ "{{.IOS_PLATFORM}}" = "device" ] && [ -n "{{.PROVISIONING_PROFILE}}" ]; then
+          cp "{{.PROVISIONING_PROFILE}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app/embedded.mobileprovision"
+        fi
+      - task: compile:ios:assets
+        vars:
+          APP_BUNDLE: '{{.BIN_DIR}}/{{.APP_NAME}}.app'
+      - |
+        if [ "{{.IOS_PLATFORM}}" = "device" ] && [ -f "{{.ENTITLEMENTS_FILE}}" ]; then
+          codesign --force --sign "{{.CODESIGN_IDENTITY}}" --entitlements "{{.ENTITLEMENTS_FILE}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+        else
+          codesign --force --sign "{{.CODESIGN_IDENTITY}}" "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+        fi
+
+  compile:ios:assets:
+    internal: true
+    summary: Compiles the app icon and the native launch background
+    cmds:
+      - |
+        set -e
+        APP_BUNDLE="{{.APP_BUNDLE}}"
+        TMP_AC=$(mktemp -d)
+        trap 'rm -rf "$TMP_AC"' EXIT
+        xcrun --sdk {{.IOS_SDK}} actool \
+          --compile "$TMP_AC" \
+          --app-icon AppIcon \
+          --platform {{.IOS_SDK}} \
+          --minimum-deployment-target {{.MIN_IOS_VERSION}} \
+          --product-type com.apple.product-type.application \
+          --target-device iphone \
+          --target-device ipad \
+          --output-partial-info-plist "$TMP_AC/assetcatalog_generated_info.plist" \
+          build/ios/xcode/main/Assets.xcassets build/ios/LaunchAssets.xcassets
+        cp -f "$TMP_AC/Assets.car" "$APP_BUNDLE/Assets.car"
+        if [ -f "$TMP_AC/assetcatalog_generated_info.plist" ]; then
+          /usr/libexec/PlistBuddy -c "Merge $TMP_AC/assetcatalog_generated_info.plist" "$APP_BUNDLE/Info.plist" || true
+        fi
+
+  deploy-simulator:
+    summary: Deploy to iOS Simulator
+    deps: [package]
+    cmds:
+      - xcrun simctl terminate booted {{.BUNDLE_ID}} 2>/dev/null || true
+      - xcrun simctl uninstall booted {{.BUNDLE_ID}} 2>/dev/null || true
+      - xcrun simctl install booted "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+      - xcrun simctl launch booted {{.BUNDLE_ID}}
+
+  deploy-device:
+    summary: Install and launch on a connected device (for development signing only)
+    cmds:
+      - |
+        DEVICE="{{.DEVICE_ID}}"
+        if [ -z "$DEVICE" ]; then
+          DEVICE=$(xcrun devicectl list devices --hide-headers 2>/dev/null | awk 'NR==1 {print $3}')
+        fi
+        if [ -z "$DEVICE" ]; then
+          echo "No connected device found. Pass DEVICE_ID=<identifier>" >&2
+          exit 1
+        fi
+        xcrun devicectl device install app --device "$DEVICE" "{{.BIN_DIR}}/{{.APP_NAME}}.app"
+        xcrun devicectl device process launch --device "$DEVICE" "{{.BUNDLE_ID}}"
+
+  compile:ios:
+    summary: Compile the iOS executable from Go archive and main.m
+    deps:
+      - task: build
+    cmds:
+      - task: compile:ios:link
+
+  generate:ios:bindings:
+    internal: true
+    summary: Generates bindings for iOS with proper CGO flags
+    deps:
+      - task: common:go:mod:tidy
+    sources:
+      - "**/*.go"
+      - go.mod
+      - go.sum
+    generates:
+      - frontend/bindings/**/*
+    vars:
+      SDK_PATH:
+        sh: xcrun --sdk {{.IOS_SDK}} --show-sdk-path
+    cmds:
+      - wails3 generate bindings -f '{{.BUILD_FLAGS}}' -clean=true -ts
+    env:
+      GOOS: ios
+      CGO_ENABLED: 1
+      GOARCH: '{{.ARCH | default "arm64"}}'
+      CGO_CFLAGS: '-isysroot {{.SDK_PATH}} -target {{.IOS_TARGET}} {{.IOS_VERSION_MIN_FLAG}}'
+      CGO_LDFLAGS: '-isysroot {{.SDK_PATH}} -target {{.IOS_TARGET}}'
+
+  ensure-simulator:
+    internal: true
+    summary: Ensure iOS Simulator is running and booted
+    silent: true
+    cmds:
+      - |
+        if ! xcrun simctl list devices booted | grep -q "Booted"; then
+          echo "Starting iOS Simulator..."
+          DEVICE_ID=$(xcrun simctl list devices available | grep "iPhone" | head -1 | grep -o "[A-F0-9-]\{36\}" || true)
+          if [ -z "$DEVICE_ID" ]; then
+            RUNTIME=$(xcrun simctl list runtimes | grep iOS | tail -1 | awk '{print $NF}')
+            DEVICE_TYPE=$(xcrun simctl create "Wails iPhone" "${DEVICE_TYPE:-iPhone 15}" "$RUNTIME")
+          fi
+          xcrun simctl boot "$DEVICE_ID" 2>/dev/null || true
+          open -a Simulator
+          for i in {1..30}; do
+            if xcrun simctl list devices booted | grep -q "Booted"; then
+              break
+            fi
+            sleep 1
+          done
+        fi
+    preconditions:
+      - sh: command -v xcrun
+        msg: "xcrun not found. Install Xcode."
+
+  generate:ios:overlay:
+    internal: true
+    summary: Generate Go build overlay and iOS shim
+    sources:
+      - build/config.yml
+    generates:
+      - build/ios/xcode/overlay.json
+      - build/ios/xcode/gen/main_ios.gen.go
+    cmds:
+      - wails3 ios overlay:gen -out build/ios/xcode/overlay.json -config build/config.yml
+
+  generate:ios:xcode:
+    internal: true
+    summary: Generate iOS Xcode project structure and assets
+    sources:
+      - build/config.yml
+      - build/appicon.png
+    generates:
+      - build/ios/xcode/main/main.m
+      - build/ios/xcode/main/Assets.xcassets/**/*
+      - build/ios/xcode/project.pbxproj
+    cmds:
+      - wails3 ios xcode:gen -outdir build/ios/xcode -config build/config.yml
+
+  run:
+    summary: Run the application in iOS Simulator
+    deps:
+      - task: ensure-simulator
+      - task: compile:ios
+    cmds:
+      - rm -rf "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app"
+      - mkdir -p "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app"
+      - cp "{{.BIN_DIR}}/{{.APP_NAME | lower}}" "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/{{.APP_NAME | lower}}"
+      - cp build/ios/Info.dev.plist "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app/Info.plist"
+      - task: compile:ios:assets
+        vars:
+          APP_BUNDLE: '{{.BIN_DIR}}/{{.APP_NAME}}.dev.app'
+      - codesign --force --sign - "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app"
+      - xcrun simctl install booted "{{.BIN_DIR}}/{{.APP_NAME}}.dev.app"
+      - xcrun simctl launch booted "{{.BUNDLE_ID}}"
+
+  xcode:
+    summary: Open the generated Xcode project for this app
+    cmds:
+      - task: generate:ios:xcode
+      - open build/ios/xcode/main.xcodeproj
+
+  logs:
+    summary: Stream iOS Simulator logs filtered to this app
+    cmds:
+      - xcrun simctl spawn booted log stream --level debug --style compact --predicate 'process == "{{.APP_NAME | lower}}"'

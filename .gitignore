@@ -1,0 +1,32 @@
+.task
+bin
+.build-check/
+.DS_Store
+frontend/dist
+frontend/node_modules
+build/linux/appimage/build
+build/windows/nsis/MicrosoftEdgeWebview2Setup.exe
+# Mobile build output (overlays contain absolute paths)
+/build/ios/xcode/
+build/android/overlay.json
+build/android/gen/
+*.ipa
+
+# Local settings and signing credentials
+gotohp.config
+config.yaml
+.env
+.env.*
+!.env.example
+*.mobileprovision
+*.p8
+*.p12
+*.pfx
+*.pem
+*.key
+wails_windows_amd64.syso
+.claude/settings.local.json
+# Nix
+/result
+/result-*
+/.direnv
