@@ -21,4 +21,7 @@ func init() {
 	application.RegisterEvent[int64]("uploadTotalBytesDelta")
 	application.RegisterEvent[core.FilesDroppedEvent]("files-dropped")
 	application.RegisterEvent[core.StartUploadEvent]("startUpload")
+	application.RegisterEvent[core.StartPhotoSyncEvent]("startPhotoSync")
+	application.RegisterEvent[core.PhotoSyncProgress]("photo-sync-progress")
+	application.RegisterEvent[string]("photo-sync-start-error")
 }

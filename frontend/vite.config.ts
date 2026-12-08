@@ -6,6 +6,7 @@ import { defineConfig } from 'vite'
 export default defineConfig({
   plugins: [vue(), tailwindcss()],
   build: {
+    target: 'safari15',
     license: { fileName: 'frontend-licenses.md' },
   },
   server: {

@@ -7,14 +7,18 @@
 
 // Implemented in photo_picker_ios.go (Go c-archive exports).
 extern void GotoHPOnPhotosPicked(const char *json);
+extern void GotoHPOnPhotoLibraryScanned(uint64_t scanID, const char *json);
+extern int32_t GotoHPPhotoLibraryScanActive(uint64_t scanID);
 extern void GotoHPOnPhotoData(uint64_t streamID, const void *bytes, size_t length);
 extern void GotoHPOnPhotoDataDone(uint64_t streamID, const char *message);
 
+static NSString *GotoHPPhotosJSON(NSDictionary *result) {
+    NSData *data = [NSJSONSerialization dataWithJSONObject:result options:0 error:NULL];
+    return data ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] : nil;
+}
+
 static void GotoHPReportSelection(NSArray *assets, NSString *message) {
-    NSDictionary *selection = @{ @"assets": assets, @"message": message };
-    NSData *data = [NSJSONSerialization dataWithJSONObject:selection options:0 error:NULL];
-    NSString *json = data ? [[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] autorelease] : nil;
-    GotoHPOnPhotosPicked(json.UTF8String);
+    GotoHPOnPhotosPicked(GotoHPPhotosJSON(@{ @"assets": assets, @"message": message }).UTF8String);
 }
 
 static NSDictionary *GotoHPDescribeResource(PHAssetResource *resource) {
@@ -48,6 +52,14 @@ static NSDictionary *GotoHPDescribeAsset(PHAsset *asset) {
         @"takenAt": @((int64_t)(takenAt.timeIntervalSince1970 * 1000)),
         @"original": GotoHPDescribeResource(original),
     }];
+    // An untouched asset may have no modification date yet. Keep that distinct
+    // from an asset with a known edit date, even if the timestamps coincide.
+    if (asset.modificationDate) {
+        item[@"modifiedAt"] = @((int64_t)(asset.modificationDate.timeIntervalSince1970 * 1000000));
+    }
+    if (asset.creationDate) {
+        item[@"createdAt"] = @((int64_t)(asset.creationDate.timeIntervalSince1970 * 1000000));
+    }
     if (pairedVideo) {
         item[@"pairedVideo"] = GotoHPDescribeResource(pairedVideo);
     }
@@ -157,6 +169,51 @@ void GotoHPPickPhotos(void) {
             }
         });
     }];
+}
+
+void GotoHPScanPhotoLibrary(uint64_t scanID) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!GotoHPPhotoLibraryScanActive(scanID)) {
+            return;
+        }
+        [PHPhotoLibrary requestAuthorizationForAccessLevel:PHAccessLevelReadWrite
+                                                   handler:^(PHAuthorizationStatus status) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                @autoreleasepool {
+                    if (!GotoHPPhotoLibraryScanActive(scanID)) {
+                        return;
+                    }
+                    BOOL limited = status == PHAuthorizationStatusLimited;
+                    if (!limited && status != PHAuthorizationStatusAuthorized) {
+                        GotoHPOnPhotoLibraryScanned(scanID, GotoHPPhotosJSON(@{
+                            @"message": @"请在「设置 → gotohp → 照片」允许访问相册后再同步。"
+                        }).UTF8String);
+                        return;
+                    }
+
+                    PHFetchOptions *options = [[[PHFetchOptions alloc] init] autorelease];
+                    options.predicate = [NSPredicate predicateWithFormat:@"mediaType IN %@",
+                        @[@(PHAssetMediaTypeImage), @(PHAssetMediaTypeVideo)]];
+                    PHFetchResult<PHAsset *> *fetched = [PHAsset fetchAssetsWithOptions:options];
+                    NSMutableArray *assets = [NSMutableArray arrayWithCapacity:fetched.count];
+                    for (PHAsset *asset in fetched) {
+                        @autoreleasepool {
+                            if (!GotoHPPhotoLibraryScanActive(scanID)) {
+                                return;
+                            }
+                            NSDictionary *item = GotoHPDescribeAsset(asset);
+                            if (item) {
+                                [assets addObject:item];
+                            }
+                        }
+                    }
+                    GotoHPOnPhotoLibraryScanned(scanID, GotoHPPhotosJSON(@{
+                        @"assets": assets, @"limited": @(limited), @"unavailable": @(fetched.count - assets.count)
+                    }).UTF8String);
+                }
+            });
+        }];
+    });
 }
 
 int32_t GotoHPRequestPhotoData(const char *assetID, int32_t resourceType, const char *filename, uint64_t streamID) {

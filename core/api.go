@@ -121,6 +121,10 @@ func newAPIFromCredential(credentials string, proxy string) (*Api, error) {
 }
 
 func (a *Api) BearerToken() (string, error) {
+	return a.bearerToken(context.Background())
+}
+
+func (a *Api) bearerToken(ctx context.Context) (string, error) {
 	expiryStr := a.authResponseCache["Expiry"]
 	expiry, err := strconv.ParseInt(expiryStr, 10, 64)
 	if err != nil {
@@ -128,7 +132,7 @@ func (a *Api) BearerToken() (string, error) {
 	}
 
 	if expiry <= time.Now().Unix() {
-		resp, err := a.getAuthToken()
+		resp, err := a.getAuthToken(ctx)
 		if err != nil {
 			return "", fmt.Errorf("failed to get auth token: %w", err)
 		}
@@ -142,7 +146,7 @@ func (a *Api) BearerToken() (string, error) {
 	return "", errors.New("auth response does not contain bearer token")
 }
 
-func (a *Api) getAuthToken() (map[string]string, error) {
+func (a *Api) getAuthToken(ctx context.Context) (map[string]string, error) {
 	authDataValues, err := url.ParseQuery(a.authData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse auth data: %w", err)
@@ -177,7 +181,7 @@ func (a *Api) getAuthToken() (map[string]string, error) {
 		"User-Agent":      "GoogleAuth/1.4 (Pixel XL PQ2A.190205.001); gzip",
 	}
 
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(ctx,
 		"POST",
 		"https://android.googleapis.com/auth",
 		strings.NewReader(authRequestData.Encode()),
@@ -237,6 +241,10 @@ func (a *Api) getAuthToken() (map[string]string, error) {
 
 // Obtain a file upload token from the Google Photos API.
 func (a *Api) GetUploadToken(shaHashB64 string, fileSize int64) (string, error) {
+	return a.getUploadToken(context.Background(), shaHashB64, fileSize)
+}
+
+func (a *Api) getUploadToken(ctx context.Context, shaHashB64 string, fileSize int64) (string, error) {
 	// Create the protobuf message
 	protoBody := generated.GetUploadToken{
 		F1:            2,
@@ -253,7 +261,7 @@ func (a *Api) GetUploadToken(shaHashB64 string, fileSize int64) (string, error) 
 	}
 
 	// Get the bearer token
-	bearerToken, err := a.BearerToken()
+	bearerToken, err := a.bearerToken(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to get bearer token: %w", err)
 	}
@@ -270,7 +278,7 @@ func (a *Api) GetUploadToken(shaHashB64 string, fileSize int64) (string, error) 
 	}
 
 	// Create the request
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(ctx,
 		"POST",
 		"https://photos.googleapis.com/data/upload/uploadmedia/interactive",
 		bytes.NewReader(serializedData),
@@ -308,6 +316,10 @@ func (a *Api) GetUploadToken(shaHashB64 string, fileSize int64) (string, error) 
 
 // Check library for existing files with the hash
 func (a *Api) FindRemoteMediaByHash(shaHash []byte) (string, error) {
+	return a.findRemoteMediaByHash(context.Background(), shaHash)
+}
+
+func (a *Api) findRemoteMediaByHash(ctx context.Context, shaHash []byte) (string, error) {
 	// Create the protobuf message
 
 	// Create and initialize the protobuf message with all required nested structures
@@ -327,7 +339,7 @@ func (a *Api) FindRemoteMediaByHash(shaHash []byte) (string, error) {
 	}
 
 	// Get the bearer token
-	bearerToken, err := a.BearerToken()
+	bearerToken, err := a.bearerToken(ctx)
 	if err != nil {
 		return "", fmt.Errorf("failed to get bearer token: %w", err)
 	}
@@ -342,7 +354,7 @@ func (a *Api) FindRemoteMediaByHash(shaHash []byte) (string, error) {
 	}
 
 	// Create the request
-	req, err := http.NewRequest(
+	req, err := http.NewRequestWithContext(ctx,
 		"POST",
 		"https://photosdata-pa.googleapis.com/6439526531001121323/5084965799730810217",
 		bytes.NewReader(serializedData),
@@ -464,6 +476,9 @@ func (a *Api) uploadSourceWithProgress(ctx context.Context, source preparedUploa
 		if err == nil {
 			return result, nil
 		}
+		if errors.Is(err, errOriginalResourceChanged) {
+			return ScottyFinalizeToken{}, err
+		}
 
 		lastErr = err
 	}
@@ -481,7 +496,7 @@ func (a *Api) doUploadRequest(ctx context.Context, uploadURL string, reader io.R
 	// Use chunked transfer encoding (don't set ContentLength)
 	req.ContentLength = -1
 
-	bearerToken, err := a.BearerToken()
+	bearerToken, err := a.bearerToken(ctx)
 	if err != nil {
 		return ScottyFinalizeToken{}, fmt.Errorf("failed to get bearer token: %w", err)
 	}
@@ -516,6 +531,16 @@ func (a *Api) doUploadRequest(ctx context.Context, uploadURL string, reader io.R
 
 // CommitUpload commits the upload to Google Photos
 func (a *Api) CommitUpload(
+	uploadResponseDecoded *generated.CommitToken,
+	fileName string,
+	sha1Hash []byte,
+	uploadTimestamp int64,
+) (string, error) {
+	return a.commitUpload(context.Background(), uploadResponseDecoded, fileName, sha1Hash, uploadTimestamp)
+}
+
+func (a *Api) commitUpload(
+	ctx context.Context,
 	uploadResponseDecoded *generated.CommitToken,
 	fileName string,
 	sha1Hash []byte,
@@ -567,37 +592,51 @@ func (a *Api) CommitUpload(
 		return "", fmt.Errorf("failed to marshal protobuf: %w", err)
 	}
 
-	return a.commitSerialized(serializedData)
+	return a.commitSerialized(ctx, serializedData)
 }
 
 func (a *Api) CommitLivePhoto(input LivePhotoCreateRequest) (string, error) {
+	return a.commitLivePhoto(context.Background(), input)
+}
+
+func (a *Api) commitLivePhoto(ctx context.Context, input LivePhotoCreateRequest) (string, error) {
 	serializedData, err := BuildLivePhotoCreateMediaItemsRequest(input)
 	if err != nil {
 		return "", fmt.Errorf("build Live Photo create request: %w", err)
 	}
-	return a.commitSerialized(serializedData)
+	return a.commitSerialized(ctx, serializedData)
 }
 
 func (a *Api) ReconcileLivePhoto(input LivePhotoReconcileRequest) (string, error) {
+	return a.reconcileLivePhoto(context.Background(), input)
+}
+
+func (a *Api) reconcileLivePhoto(ctx context.Context, input LivePhotoReconcileRequest) (string, error) {
 	serializedData, err := BuildLivePhotoReconcileMediaItemsRequest(input)
 	if err != nil {
 		return "", fmt.Errorf("build Live Photo reconcile request: %w", err)
 	}
-	return a.commitSerialized(serializedData)
+	return a.commitSerialized(ctx, serializedData)
 }
 
-func (a *Api) commitSerialized(serializedData []byte) (string, error) {
+func (a *Api) commitSerialized(ctx context.Context, serializedData []byte) (string, error) {
 	retryConfig := DefaultRetryConfig()
 	if a.commitRetryConfig != nil {
 		retryConfig = *a.commitRetryConfig
 	}
 	var lastErr error
 	for attempt := 0; attempt <= retryConfig.MaxRetries; attempt++ {
-		if attempt > 0 {
-			delay := CalculateBackoff(attempt-1, retryConfig)
-			time.Sleep(delay)
+		if err := ctx.Err(); err != nil {
+			return "", err
 		}
-		mediaKey, retryable, err := a.doCommitRequest(serializedData)
+		if attempt > 0 {
+			select {
+			case <-ctx.Done():
+				return "", ctx.Err()
+			case <-time.After(CalculateBackoff(attempt-1, retryConfig)):
+			}
+		}
+		mediaKey, retryable, err := a.doCommitRequest(ctx, serializedData)
 		if err == nil {
 			return mediaKey, nil
 		}
@@ -609,8 +648,8 @@ func (a *Api) commitSerialized(serializedData []byte) (string, error) {
 	return "", fmt.Errorf("commit failed after %d attempts: %w", retryConfig.MaxRetries+1, lastErr)
 }
 
-func (a *Api) doCommitRequest(serializedData []byte) (mediaKey string, retryable bool, err error) {
-	bearerToken, err := a.BearerToken()
+func (a *Api) doCommitRequest(ctx context.Context, serializedData []byte) (mediaKey string, retryable bool, err error) {
+	bearerToken, err := a.bearerToken(ctx)
 	if err != nil {
 		return "", true, fmt.Errorf("failed to get bearer token: %w", err)
 	}
@@ -629,7 +668,7 @@ func (a *Api) doCommitRequest(serializedData []byte) (mediaKey string, retryable
 	if endpoint == "" {
 		endpoint = photosCreateMediaItemsEndpoint
 	}
-	req, err := http.NewRequest("POST", endpoint, bytes.NewReader(serializedData))
+	req, err := http.NewRequestWithContext(ctx, "POST", endpoint, bytes.NewReader(serializedData))
 	if err != nil {
 		return "", false, fmt.Errorf("failed to create request: %w", err)
 	}

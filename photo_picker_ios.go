@@ -8,6 +8,7 @@ package main
 
 // Implemented in build/ios/photos_picker.m
 void GotoHPPickPhotos(void);
+void GotoHPScanPhotoLibrary(uint64_t scanID);
 int32_t GotoHPRequestPhotoData(const char *assetID, int32_t resourceType, const char *filename, uint64_t streamID);
 void GotoHPCancelPhotoData(int32_t requestID);
 */
@@ -15,6 +16,7 @@ import "C"
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -33,14 +35,20 @@ type photoResource struct {
 	Filename string `json:"filename"`
 }
 
+type pickedPhoto struct {
+	ID          string         `json:"id"`
+	TakenAt     int64          `json:"takenAt"`
+	ModifiedAt  *int64         `json:"modifiedAt"`
+	CreatedAt   *int64         `json:"createdAt"`
+	Original    photoResource  `json:"original"`
+	PairedVideo *photoResource `json:"pairedVideo"`
+}
+
 type photoSelection struct {
-	Assets []struct {
-		ID          string         `json:"id"`
-		TakenAt     int64          `json:"takenAt"`
-		Original    photoResource  `json:"original"`
-		PairedVideo *photoResource `json:"pairedVideo"`
-	} `json:"assets"`
-	Message string `json:"message"`
+	Assets      []pickedPhoto `json:"assets"`
+	Message     string        `json:"message"`
+	Limited     bool          `json:"limited"`
+	Unavailable int           `json:"unavailable"`
 }
 
 // GotoHPOnPhotosPicked receives only descriptors, never file paths or bytes.
@@ -57,15 +65,79 @@ func GotoHPOnPhotosPicked(cjson *C.char) {
 	}
 	assets := make([]core.UploadAsset, 0, len(selection.Assets))
 	for index, picked := range selection.Assets {
-		pickedAt := time.UnixMilli(picked.TakenAt)
-		asset := core.UploadAsset{Original: picked.Original.source(picked.ID, index+1, pickedAt)}
-		if picked.PairedVideo != nil {
-			video := picked.PairedVideo.source(picked.ID, index+1, pickedAt)
-			asset.PairedVideo = &video
-		}
-		assets = append(assets, asset)
+		assets = append(assets, picked.uploadAsset(index+1))
 	}
 	onPhotosPicked(assets, selection.Message)
+}
+
+func (picked pickedPhoto) uploadAsset(index int) core.UploadAsset {
+	takenAt := time.UnixMilli(picked.TakenAt)
+	asset := core.UploadAsset{Original: picked.Original.source(picked.ID, index, takenAt)}
+	if picked.PairedVideo != nil {
+		video := picked.PairedVideo.source(picked.ID, index, takenAt)
+		asset.PairedVideo = &video
+	}
+	return asset
+}
+
+var photoScanID atomic.Uint64
+var photoScans sync.Map // uint64 -> chan string
+
+func scanPhotoLibrary(ctx context.Context) (core.PhotoLibraryScan, error) {
+	id := photoScanID.Add(1)
+	result := make(chan string, 1)
+	photoScans.Store(id, result)
+	defer photoScans.Delete(id)
+	C.GotoHPScanPhotoLibrary(C.uint64_t(id))
+
+	var selection photoSelection
+	select {
+	case <-ctx.Done():
+		return core.PhotoLibraryScan{}, ctx.Err()
+	case data := <-result:
+		if err := json.Unmarshal([]byte(data), &selection); err != nil {
+			return core.PhotoLibraryScan{}, errors.New("无法读取系统相册，请重试。")
+		}
+	}
+	if selection.Message != "" {
+		return core.PhotoLibraryScan{}, errors.New(selection.Message)
+	}
+	library := core.PhotoLibraryScan{
+		Entries:     make([]core.PhotoLibraryEntry, 0, len(selection.Assets)),
+		Limited:     selection.Limited,
+		Unavailable: selection.Unavailable,
+	}
+	for index, picked := range selection.Assets {
+		if err := ctx.Err(); err != nil {
+			return core.PhotoLibraryScan{}, err
+		}
+		entry := core.PhotoLibraryEntry{ID: picked.ID, UploadAsset: picked.uploadAsset(index + 1)}
+		if picked.ModifiedAt != nil || picked.CreatedAt != nil {
+			// Include the resource names and types as well as the PhotoKit dates.
+			metadata, err := json.Marshal(picked)
+			if err != nil {
+				return core.PhotoLibraryScan{}, err
+			}
+			entry.Revision = sha256.Sum256(metadata)
+		}
+		library.Entries = append(library.Entries, entry)
+	}
+	return library, nil
+}
+
+//export GotoHPPhotoLibraryScanActive
+func GotoHPPhotoLibraryScanActive(scanID C.uint64_t) C.int32_t {
+	if _, active := photoScans.Load(uint64(scanID)); active {
+		return 1
+	}
+	return 0
+}
+
+//export GotoHPOnPhotoLibraryScanned
+func GotoHPOnPhotoLibraryScanned(scanID C.uint64_t, json *C.char) {
+	if result, active := photoScans.LoadAndDelete(uint64(scanID)); active {
+		result.(chan string) <- C.GoString(json)
+	}
 }
 
 func (resource photoResource) source(assetID string, selectionIndex int, takenAt time.Time) core.UploadSource {

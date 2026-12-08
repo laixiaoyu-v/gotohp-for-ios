@@ -316,7 +316,7 @@ watch(() => settings.value.uploadThreads, async (newValue) => {
             </button>
           </TooltipTrigger>
           <TooltipContent class="max-w-72">
-            如果静态照片已经上传过，会连同对应的 MOV 视频一起重新上传，把它升级为实况照片。需要本地同时存在照片和视频文件。
+            如果静态照片已经上传过，可上传对应的 MOV 视频，将已有照片升级为实况照片。需要能读取本地照片和视频两份原件。
           </TooltipContent>
         </Tooltip>
       </div>

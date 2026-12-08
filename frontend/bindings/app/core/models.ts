@@ -220,6 +220,71 @@ export class FilesDroppedEvent {
     }
 }
 
+export class PhotoSyncProgress {
+    "phase": string;
+    "account": string;
+    "limited": boolean;
+    "total": number;
+    "processed": number;
+    "remembered": number;
+    "existing": number;
+    "uploaded": number;
+    "pending": number;
+    "partialLive": number;
+    "unavailable": number;
+    "problem": string;
+
+    /** Creates a new PhotoSyncProgress instance. */
+    constructor($$source: Partial<PhotoSyncProgress> = {}) {
+        if (!("phase" in $$source)) {
+            this["phase"] = "";
+        }
+        if (!("account" in $$source)) {
+            this["account"] = "";
+        }
+        if (!("limited" in $$source)) {
+            this["limited"] = false;
+        }
+        if (!("total" in $$source)) {
+            this["total"] = 0;
+        }
+        if (!("processed" in $$source)) {
+            this["processed"] = 0;
+        }
+        if (!("remembered" in $$source)) {
+            this["remembered"] = 0;
+        }
+        if (!("existing" in $$source)) {
+            this["existing"] = 0;
+        }
+        if (!("uploaded" in $$source)) {
+            this["uploaded"] = 0;
+        }
+        if (!("pending" in $$source)) {
+            this["pending"] = 0;
+        }
+        if (!("partialLive" in $$source)) {
+            this["partialLive"] = 0;
+        }
+        if (!("unavailable" in $$source)) {
+            this["unavailable"] = 0;
+        }
+        if (!("problem" in $$source)) {
+            this["problem"] = "";
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new PhotoSyncProgress instance from a string or object.
+     */
+    static createFrom($$source: any = {}): PhotoSyncProgress {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new PhotoSyncProgress($$parsedSource as Partial<PhotoSyncProgress>);
+    }
+}
+
 /**
  * Preferences are GUI settings. The CLI never reads them; every CLI run is
  * configured by flags alone.
@@ -335,6 +400,31 @@ export class PreflightWarning {
             $$parsedSource["Paths"] = $$createField0_0($$parsedSource["Paths"]);
         }
         return new PreflightWarning($$parsedSource as Partial<PreflightWarning>);
+    }
+}
+
+export class StartPhotoSyncEvent {
+    "account": string;
+    "full": boolean;
+
+    /** Creates a new StartPhotoSyncEvent instance. */
+    constructor($$source: Partial<StartPhotoSyncEvent> = {}) {
+        if (!("account" in $$source)) {
+            this["account"] = "";
+        }
+        if (!("full" in $$source)) {
+            this["full"] = false;
+        }
+
+        Object.assign(this, $$source);
+    }
+
+    /**
+     * Creates a new StartPhotoSyncEvent instance from a string or object.
+     */
+    static createFrom($$source: any = {}): StartPhotoSyncEvent {
+        let $$parsedSource = typeof $$source === 'string' ? JSON.parse($$source) : $$source;
+        return new StartPhotoSyncEvent($$parsedSource as Partial<StartPhotoSyncEvent>);
     }
 }
 

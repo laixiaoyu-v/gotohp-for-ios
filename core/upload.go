@@ -319,8 +319,13 @@ func (m *UploadManager) runBatch(workItems []UploadAsset, preflightWarnings []Pr
 // finish signals the end of a run and releases the manager for the next one.
 func (m *UploadManager) finish() {
 	m.reporter.UploadStop()
+	m.endRun()
+}
+
+func (m *UploadManager) endRun() {
 	m.mu.Lock()
 	m.running = false
+	m.cancel = nil
 	m.mu.Unlock()
 }
 
@@ -626,7 +631,7 @@ func uploadSingleSource(ctx context.Context, api *Api, source UploadSource, opts
 			Message:  "Checking if file exists in library...",
 		})
 
-		mediaKey, err := api.FindRemoteMediaByHash(prepared.sha1)
+		mediaKey, err := api.findRemoteMediaByHash(ctx, prepared.sha1)
 		if err != nil {
 			// Non-fatal: log via callback and continue with upload
 			reporter.ThreadStatus(ThreadStatus{
@@ -654,10 +659,22 @@ func uploadSingleSource(ctx context.Context, api *Api, source UploadSource, opts
 		}
 	}
 
+	mediaKey, err := uploadPreparedSource(ctx, api, prepared, workerID, reporter)
+	if err == nil && deleteFromHost {
+		if err := os.Remove(filePath); err != nil {
+			return mediaKey, fmt.Errorf("uploaded successfully but failed to delete file: %w", err)
+		}
+	}
+	return mediaKey, err
+}
+
+func uploadPreparedSource(ctx context.Context, api *Api, prepared preparedUploadSource, workerID int, reporter UploadReporter) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if source.Open != nil {
+	filePath := prepared.Path
+	fileName := filepath.Base(filePath)
+	if prepared.Open != nil {
 		reporter.TotalBytesDelta(prepared.size)
 	}
 
@@ -672,7 +689,7 @@ func uploadSingleSource(ctx context.Context, api *Api, source UploadSource, opts
 		BytesTotal:    prepared.size,
 	})
 
-	token, err := api.GetUploadToken(base64.StdEncoding.EncodeToString(prepared.sha1), prepared.size)
+	token, err := api.getUploadToken(ctx, base64.StdEncoding.EncodeToString(prepared.sha1), prepared.size)
 	if err != nil {
 		return "", fmt.Errorf("error uploading file: %w", err)
 	}
@@ -713,19 +730,13 @@ func uploadSingleSource(ctx context.Context, api *Api, source UploadSource, opts
 		Message:  "Committing upload...",
 	})
 
-	mediaKey, err := api.CommitUpload(commitToken, fileName, prepared.sha1, prepared.timestamp.Unix())
+	mediaKey, err := api.commitUpload(ctx, commitToken, fileName, prepared.sha1, prepared.timestamp.Unix())
 	if err != nil {
 		return "", fmt.Errorf("error committing file: %w", err)
 	}
 
 	if len(mediaKey) == 0 {
 		return "", fmt.Errorf("media key not received")
-	}
-
-	if deleteFromHost {
-		if err := os.Remove(filePath); err != nil {
-			return mediaKey, fmt.Errorf("uploaded successfully but failed to delete file: %w", err)
-		}
 	}
 
 	return mediaKey, nil

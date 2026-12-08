@@ -15,9 +15,9 @@
 		<key>CFBundlePackageType</key>
 		<string>APPL</string>
 		<key>CFBundleShortVersionString</key>
-		<string>0.12.0</string>
+		<string>0.13.0</string>
 		<key>CFBundleVersion</key>
-		<string>0.12.0</string>
+		<string>0.13.0</string>
 		<key>LSRequiresIPhoneOS</key>
 		<true/>
 		<key>MinimumOSVersion</key>
@@ -32,7 +32,7 @@
 		<key>NSHumanReadableCopyright</key>
 		<string>Copyright (c) 2024 xob0t</string>
 		<key>NSPhotoLibraryUsageDescription</key>
-		<string>gotohp 需要读取相册原件，才能上传你选中的照片、视频和实况照片。</string>
+		<string>gotohp 需要读取相册原件，才能上传你选中的照片和视频，或在你确认后同步已授权的相册项目。</string>
 		<key>NSPhotoLibraryAddUsageDescription</key>
 		<string>gotohp does not modify your photo library.</string>
 		<key>UIFileSharingEnabled</key>

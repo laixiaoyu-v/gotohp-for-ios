@@ -47,12 +47,12 @@ type preparedUploadSource struct {
 	timestamp time.Time
 }
 
-func (source UploadSource) prepare(ctx context.Context, dateFromFilename bool) (preparedUploadSource, error) {
+func (source UploadSource) uploadTimestamp(dateFromFilename bool) (time.Time, error) {
 	timestamp := source.TakenAt
 	if source.Open == nil {
 		info, err := os.Stat(source.Path)
 		if err != nil {
-			return preparedUploadSource{}, err
+			return time.Time{}, err
 		}
 		timestamp = info.ModTime()
 	}
@@ -61,7 +61,14 @@ func (source UploadSource) prepare(ctx context.Context, dateFromFilename bool) (
 			timestamp = parsed
 		}
 	}
+	return timestamp, nil
+}
 
+func (source UploadSource) prepare(ctx context.Context, dateFromFilename bool) (preparedUploadSource, error) {
+	timestamp, err := source.uploadTimestamp(dateFromFilename)
+	if err != nil {
+		return preparedUploadSource{}, err
+	}
 	reader, err := source.open(ctx)
 	if err != nil {
 		return preparedUploadSource{}, err
@@ -76,6 +83,8 @@ func (source UploadSource) prepare(ctx context.Context, dateFromFilename bool) (
 	}
 	return preparedUploadSource{UploadSource: source, size: size, sha1: hash, timestamp: timestamp}, nil
 }
+
+var errOriginalResourceChanged = errors.New("original resource changed after hashing")
 
 // A streamed resource is opened again after hashing. Don't commit an upload
 // if it changed between reads or PhotoKit couldn't finish the second read.
@@ -95,12 +104,12 @@ func (r *verifiedUploadReader) Read(p []byte) (int, error) {
 	n, err := r.reader.Read(p)
 	r.remaining -= int64(n)
 	if r.remaining < 0 {
-		return 0, errors.New("original resource grew after hashing")
+		return 0, errOriginalResourceChanged
 	}
 	_, _ = r.hash.Write(p[:n])
 	if err == io.EOF {
 		if r.remaining != 0 || !bytes.Equal(r.hash.Sum(nil), r.expected) {
-			return n, errors.New("original resource changed after hashing")
+			return n, errOriginalResourceChanged
 		}
 		r.complete.Store(true)
 	}

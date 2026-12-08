@@ -8,14 +8,6 @@ import (
 	"path/filepath"
 )
 
-type livePhotoUploadAPI interface {
-	FindRemoteMediaByHash(hash []byte) (string, error)
-	GetUploadToken(sha1Hash string, fileSize int64) (string, error)
-	uploadSourceWithProgress(ctx context.Context, source preparedUploadSource, uploadToken string, onProgress UploadProgressCallback) (ScottyFinalizeToken, error)
-	CommitLivePhoto(input LivePhotoCreateRequest) (string, error)
-	ReconcileLivePhoto(input LivePhotoReconcileRequest) (string, error)
-}
-
 type LivePhotoUploadOptions struct {
 	Policy                     LivePhotoCommitPolicy
 	SetDateFromFilename        bool
@@ -24,7 +16,7 @@ type LivePhotoUploadOptions struct {
 
 func uploadLivePhotoWithCallback(
 	ctx context.Context,
-	api livePhotoUploadAPI,
+	api *Api,
 	asset UploadAsset,
 	options LivePhotoUploadOptions,
 	workerID int,
@@ -60,8 +52,8 @@ func uploadLivePhotoWithCallback(
 		FileName: displayName,
 		Message:  "Checking both Live Photo components...",
 	})
-	photoRemoteKey, photoCheckErr := api.FindRemoteMediaByHash(photo.sha1)
-	videoRemoteKey, videoCheckErr := api.FindRemoteMediaByHash(video.sha1)
+	photoRemoteKey, photoCheckErr := api.findRemoteMediaByHash(ctx, photo.sha1)
+	videoRemoteKey, videoCheckErr := api.findRemoteMediaByHash(ctx, video.sha1)
 	if err := ctx.Err(); err != nil {
 		return "", false, err
 	}
@@ -79,9 +71,8 @@ func uploadLivePhotoWithCallback(
 				api,
 				photo,
 				video,
-				options,
+				options.Policy,
 				workerID,
-				displayName,
 				reporter,
 			)
 			return mediaKey, false, err
@@ -110,17 +101,32 @@ func uploadLivePhotoWithCallback(
 		return "", true, nil
 	}
 
+	mediaKey, err = uploadPreparedLivePhoto(ctx, api, photo, video, options.Policy, workerID, reporter)
+	return mediaKey, false, err
+}
+
+func uploadPreparedLivePhoto(
+	ctx context.Context,
+	api *Api,
+	photo, video preparedUploadSource,
+	policy LivePhotoCommitPolicy,
+	workerID int,
+	reporter UploadReporter,
+) (string, error) {
+	photoPath := photo.Path
+	displayName := filepath.Base(photoPath) + " + " + filepath.Base(video.Path)
+	totalBytes := photo.size + video.size
 	photoToken, err := uploadLivePhotoComponent(ctx, api, photo, photoPath, 0, totalBytes, workerID, displayName, reporter)
 	if err != nil {
-		return "", false, fmt.Errorf("upload Live Photo still: %w", err)
+		return "", fmt.Errorf("upload Live Photo still: %w", err)
 	}
 	videoToken, err := uploadLivePhotoComponent(ctx, api, video, photoPath, photo.size, totalBytes, workerID, displayName, reporter)
 	if err != nil {
-		return "", false, fmt.Errorf("upload Live Photo video: %w", err)
+		return "", fmt.Errorf("upload Live Photo video: %w", err)
 	}
 
 	if err := ctx.Err(); err != nil {
-		return "", false, err
+		return "", err
 	}
 	reporter.ThreadStatus(ThreadStatus{
 		WorkerID: workerID,
@@ -129,7 +135,7 @@ func uploadLivePhotoWithCallback(
 		FileName: displayName,
 		Message:  "Committing linked Live Photo...",
 	})
-	mediaKey, err = api.CommitLivePhoto(LivePhotoCreateRequest{
+	mediaKey, err := api.commitLivePhoto(ctx, LivePhotoCreateRequest{
 		PhotoToken:       photoToken,
 		VideoToken:       videoToken,
 		FileName:         filepath.Base(photoPath),
@@ -137,29 +143,29 @@ func uploadLivePhotoWithCallback(
 		VideoSHA1:        video.sha1,
 		CreatedAt:        photo.timestamp,
 		ModifiedAt:       photo.timestamp,
-		StoragePolicy:    options.Policy.StoragePolicy,
-		UploadQuality:    options.Policy.UploadQuality,
-		UploadDeviceInfo: options.Policy.UploadDeviceInfo,
+		StoragePolicy:    policy.StoragePolicy,
+		UploadQuality:    policy.UploadQuality,
+		UploadDeviceInfo: policy.UploadDeviceInfo,
 	})
 	if err != nil {
-		return "", false, fmt.Errorf("commit Live Photo: %w", err)
+		return "", fmt.Errorf("commit Live Photo: %w", err)
 	}
 	if mediaKey == "" {
-		return "", false, fmt.Errorf("Live Photo media key not received")
+		return "", fmt.Errorf("Live Photo media key not received")
 	}
-	return mediaKey, false, nil
+	return mediaKey, nil
 }
 
 func reconcileExistingLivePhoto(
 	ctx context.Context,
-	api livePhotoUploadAPI,
+	api *Api,
 	photo preparedUploadSource,
 	video preparedUploadSource,
-	options LivePhotoUploadOptions,
+	policy LivePhotoCommitPolicy,
 	workerID int,
-	displayName string,
 	reporter UploadReporter,
 ) (string, error) {
+	displayName := filepath.Base(photo.Path) + " + " + filepath.Base(video.Path)
 	reporter.ThreadStatus(ThreadStatus{
 		WorkerID: workerID,
 		Status:   "uploading",
@@ -192,16 +198,16 @@ func reconcileExistingLivePhoto(
 		FileName: displayName,
 		Message:  "Updating existing photo to Live...",
 	})
-	mediaKey, err := api.ReconcileLivePhoto(LivePhotoReconcileRequest{
+	mediaKey, err := api.reconcileLivePhoto(ctx, LivePhotoReconcileRequest{
 		VideoToken:       videoToken,
 		FileName:         filepath.Base(video.Path),
 		PhotoSHA1:        photo.sha1,
 		VideoSHA1:        video.sha1,
 		CreatedAt:        photo.timestamp,
 		ModifiedAt:       photo.timestamp,
-		StoragePolicy:    options.Policy.StoragePolicy,
-		UploadQuality:    options.Policy.UploadQuality,
-		UploadDeviceInfo: options.Policy.UploadDeviceInfo,
+		StoragePolicy:    policy.StoragePolicy,
+		UploadQuality:    policy.UploadQuality,
+		UploadDeviceInfo: policy.UploadDeviceInfo,
 	})
 	if err != nil {
 		return "", fmt.Errorf("update existing photo to Live: %w", err)
@@ -214,7 +220,7 @@ func reconcileExistingLivePhoto(
 
 func uploadLivePhotoComponent(
 	ctx context.Context,
-	api livePhotoUploadAPI,
+	api *Api,
 	source preparedUploadSource,
 	progressPath string,
 	completedBytes int64,
@@ -226,7 +232,7 @@ func uploadLivePhotoComponent(
 	if err := ctx.Err(); err != nil {
 		return ScottyFinalizeToken{}, err
 	}
-	uploadSession, err := api.GetUploadToken(base64.StdEncoding.EncodeToString(source.sha1), source.size)
+	uploadSession, err := api.getUploadToken(ctx, base64.StdEncoding.EncodeToString(source.sha1), source.size)
 	if err != nil {
 		return ScottyFinalizeToken{}, err
 	}

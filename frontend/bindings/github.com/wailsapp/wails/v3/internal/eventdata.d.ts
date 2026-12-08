@@ -18,6 +18,9 @@ declare module "@wailsio/runtime" {
             "albumError": core$0.AlbumError;
             "albumProgress": core$0.AlbumStatus;
             "files-dropped": core$0.FilesDroppedEvent;
+            "photo-sync-progress": core$0.PhotoSyncProgress;
+            "photo-sync-start-error": string;
+            "startPhotoSync": core$0.StartPhotoSyncEvent;
             "startUpload": core$0.StartUploadEvent;
             "uploadCancel": void;
             "uploadStart": core$0.UploadBatchStart;

@@ -4,16 +4,22 @@ import { Label } from '@/components/ui/label'
 import { TooltipProvider } from '@/components/ui/tooltip'
 import {
   Sheet,
+  SheetClose,
   SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
   SheetTrigger,
 } from '@/components/ui/sheet'
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { UserPlus } from '@lucide/vue'
 import { ConfigManager } from '../bindings/app/core'
-import { Dialogs, Events } from '@wailsio/runtime'
+import type { PhotoSyncProgress } from '../bindings/app/core/models'
+import { Dialogs, Events, System } from '@wailsio/runtime'
 import Button from "./components/ui/button/Button.vue"
 import GoogleAccountSelect from './components/GoogleAccountSelect.vue'
 import GoogleAuthSetup from "./components/GoogleAuthSetup.vue"
+import PhotoSyncReport from './components/PhotoSyncReport.vue'
 import './index.css'
 import SettingsPanel from "./SettingsPanel.vue"
 import Upload from './Upload.vue'
@@ -41,6 +47,15 @@ const tokenBindingEmail = ref('')
 const isExtractingTokenBinding = ref(false)
 const isAccountSetupOpen = ref(false)
 const removingAccount = ref('')
+
+const isIOS = ref(false)
+const photoSyncOpen = ref(false)
+const photoSyncAccount = ref('')
+const photoSyncProgress = ref<PhotoSyncProgress | null>(null)
+const startingPhotoSync = ref(false)
+const stoppingPhotoSync = ref(false)
+const photoSyncBusy = computed(() => startingPhotoSync.value
+  || photoSyncProgress.value?.phase === 'scanning' || photoSyncProgress.value?.phase === 'syncing')
 
 watch(selectedOption, async (newValue) => {
   if (newValue) {
@@ -180,6 +195,34 @@ function pickPhotosFromLibrary() {
   Events.Emit('openPhotoPicker')
 }
 
+function rememberSyncAccount() {
+  photoSyncAccount.value = selectedOption.value
+}
+
+async function startPhotoSync(full: boolean) {
+  if (!photoSyncAccount.value || photoSyncBusy.value || uploadState.isUploading) return
+
+  startingPhotoSync.value = true
+  photoSyncProgress.value = null
+  photoSyncOpen.value = false
+  try {
+    await Events.Emit('startPhotoSync', { account: photoSyncAccount.value, full })
+  } catch (error) {
+    startingPhotoSync.value = false
+    toast.error('无法开始相册同步', { description: String(error) })
+  }
+}
+
+async function cancelPhotoSync() {
+  stoppingPhotoSync.value = true
+  try {
+    await Events.Emit('uploadCancel')
+  } catch (error) {
+    stoppingPhotoSync.value = false
+    toast.error('无法停止相册同步', { description: String(error) })
+  }
+}
+
 // Fallback: open the Files app picker (kept for videos not in the Photos library).
 async function pickFilesFromFilesApp() {
   try {
@@ -201,9 +244,11 @@ async function pickFilesFromFilesApp() {
   }
 }
 
-onMounted(async () => {
-  await refreshCredentials()
-
+onMounted(() => {
+  void refreshCredentials()
+  System.Environment().then(({ OS }) => {
+    isIOS.value = OS === 'ios'
+  }).catch(error => console.error('Failed to detect runtime platform:', error))
 })
 
 const handleCopyClick = () => {
@@ -315,6 +360,8 @@ const uploadErrorHandler = (e: Event) => {
   })
 }
 
+const photoSyncListeners: (() => void)[] = []
+
 onMounted(() => {
   document.addEventListener('dragenter', onDragEnter)
   document.addEventListener('dragleave', onDragLeave)
@@ -325,6 +372,7 @@ onMounted(() => {
 
   // Listen for files-dropped event from backend
   Events.On('files-dropped', async (event: { data: { files: string[]; dropZone: string } }) => {
+    if (photoSyncBusy.value) return
     const { files, dropZone } = event.data
 
     if (dropZone === 'album') {
@@ -352,9 +400,23 @@ onMounted(() => {
       duration: 10000,
     })
   })
+
+  photoSyncListeners.push(
+    Events.On('photo-sync-progress', (event: { data: PhotoSyncProgress }) => {
+      photoSyncProgress.value = event.data
+      startingPhotoSync.value = false
+      if (!photoSyncBusy.value) stoppingPhotoSync.value = false
+    }),
+    Events.On('photo-sync-start-error', (event: { data: string }) => {
+      startingPhotoSync.value = false
+      toast.error('无法开始相册同步', { description: event.data })
+    }),
+    Events.On('uploadStart', () => { photoSyncProgress.value = null }),
+  )
 })
 
 onUnmounted(() => {
+  for (const stop of photoSyncListeners) stop()
   document.removeEventListener('dragenter', onDragEnter)
   document.removeEventListener('dragleave', onDragLeave)
   document.removeEventListener('dragover', onDragOver)
@@ -374,7 +436,7 @@ onUnmounted(() => {
   >
     <!-- Drop zones shown when dragging files -->
     <div
-      v-if="!uploadState.isUploading && isDraggingFiles && options.length > 0"
+      v-if="!uploadState.isUploading && !photoSyncBusy && isDraggingFiles && options.length > 0"
       class="h-screen w-full flex flex-col gap-3 p-6"
       style="--wails-draggable: none"
     >
@@ -414,6 +476,21 @@ onUnmounted(() => {
           按文件夹名称自动创建相册并上传
         </p>
       </div>
+    </div>
+
+    <div
+      v-else-if="photoSyncBusy"
+      class="flex min-h-screen w-full max-w-md flex-col items-center justify-center gap-4 p-6"
+    >
+      <PhotoSyncReport v-if="photoSyncProgress" :progress="photoSyncProgress" />
+      <p v-else class="text-sm text-muted-foreground">正在启动相册同步…</p>
+      <Button
+        variant="destructive"
+        :disabled="startingPhotoSync || stoppingPhotoSync"
+        @click="cancelPhotoSync"
+      >
+        {{ stoppingPhotoSync ? '正在停止…' : '停止同步' }}
+      </Button>
     </div>
 
     <!-- Normal UI (not dragging) -->
@@ -502,7 +579,35 @@ onUnmounted(() => {
           <h1 class="text-center text-xl font-semibold select-none">
             上传到 Google Photos
           </h1>
+          <Sheet v-if="isIOS" v-model:open="photoSyncOpen">
+            <SheetTrigger as-child>
+              <Button
+                class="cursor-pointer select-none"
+                :disabled="!selectedOption"
+                @click="rememberSyncAccount"
+              >
+                同步未上传
+              </Button>
+            </SheetTrigger>
+            <SheetContent side="bottom">
+              <SheetHeader>
+                <SheetTitle>同步相册到 Google Photos</SheetTitle>
+                <SheetDescription class="break-all">目标账号：{{ photoSyncAccount }}</SheetDescription>
+              </SheetHeader>
+              <div class="flex flex-col gap-3 px-4 pb-6">
+                <p class="text-sm text-muted-foreground">
+                  检查 iOS 已授权的相册项目，只补传云端缺少的原件。首次同步和完整复查可能较久。
+                </p>
+                <Button @click="startPhotoSync(false)">开始增量同步</Button>
+                <Button variant="outline" @click="startPhotoSync(true)">完整复查并补传</Button>
+                <SheetClose as-child>
+                  <Button variant="ghost">取消</Button>
+                </SheetClose>
+              </div>
+            </SheetContent>
+          </Sheet>
           <Button
+            :variant="isIOS ? 'outline' : 'default'"
             class="cursor-pointer select-none"
             @click="pickPhotosFromLibrary"
           >
@@ -565,8 +670,9 @@ onUnmounted(() => {
             </SheetContent>
           </Sheet>
 
+          <PhotoSyncReport v-if="photoSyncProgress" :progress="photoSyncProgress" />
           <div
-            v-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0"
+            v-else-if="uploadState.uploadedFiles > 0 || uploadState.results.fail.length > 0"
             class="flex flex-col items-center gap-2 border rounded-lg p-5 mt-5"
           >
             <h2 class="text-l font-semibold select-none ">

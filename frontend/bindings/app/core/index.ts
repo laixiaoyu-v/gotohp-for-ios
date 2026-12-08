@@ -13,8 +13,10 @@ export {
     AlbumStatus,
     FileUploadResult,
     FilesDroppedEvent,
+    PhotoSyncProgress,
     Preferences,
     PreflightWarning,
+    StartPhotoSyncEvent,
     StartUploadEvent,
     ThreadStatus,
     UploadBatchStart

@@ -106,6 +106,22 @@ func runGUI() {
 			openPhotoPicker()
 		}
 	})
+	if runtime.GOOS == "ios" {
+		wailsApp.Event.On("startPhotoSync", func(e *application.CustomEvent) {
+			request, ok := e.Data.(core.StartPhotoSyncEvent)
+			if !ok {
+				wailsApp.Event.Emit("photo-sync-start-error", "无法读取同步请求，请重试。")
+				return
+			}
+			opts := configManager.SessionUploadOptions()
+			opts.Api.Account = request.Account
+			if err := uploadManager.SyncPhotoLibrary(opts, request.Full, scanPhotoLibrary, func(progress core.PhotoSyncProgress) {
+				wailsApp.Event.Emit("photo-sync-progress", progress)
+			}); err != nil {
+				wailsApp.Event.Emit("photo-sync-start-error", err.Error())
+			}
+		})
+	}
 
 	window.OnWindowEvent(events.Common.WindowFilesDropped, func(event *application.WindowEvent) {
 		paths := event.Context().DroppedFiles()

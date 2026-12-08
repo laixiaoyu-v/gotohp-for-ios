@@ -18,9 +18,11 @@ function configure() {
         "albumError": $$createType3,
         "albumProgress": $$createType2,
         "files-dropped": $$createType4,
-        "startUpload": $$createType5,
-        "uploadStart": $$createType6,
-        "uploadWarning": $$createType7,
+        "photo-sync-progress": $$createType5,
+        "startPhotoSync": $$createType6,
+        "startUpload": $$createType7,
+        "uploadStart": $$createType8,
+        "uploadWarning": $$createType9,
     }));
 }
 
@@ -30,8 +32,10 @@ const $$createType1 = core$0.ThreadStatus.createFrom;
 const $$createType2 = core$0.AlbumStatus.createFrom;
 const $$createType3 = core$0.AlbumError.createFrom;
 const $$createType4 = core$0.FilesDroppedEvent.createFrom;
-const $$createType5 = core$0.StartUploadEvent.createFrom;
-const $$createType6 = core$0.UploadBatchStart.createFrom;
-const $$createType7 = core$0.PreflightWarning.createFrom;
+const $$createType5 = core$0.PhotoSyncProgress.createFrom;
+const $$createType6 = core$0.StartPhotoSyncEvent.createFrom;
+const $$createType7 = core$0.StartUploadEvent.createFrom;
+const $$createType8 = core$0.UploadBatchStart.createFrom;
+const $$createType9 = core$0.PreflightWarning.createFrom;
 
 configure();

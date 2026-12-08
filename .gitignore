@@ -14,6 +14,7 @@ build/android/gen/
 
 # Local settings and signing credentials
 gotohp.config
+photo-sync.sqlite3*
 config.yaml
 .env
 .env.*
