@@ -10,19 +10,25 @@
 - **从文件选择**：可以上传「文件」App 里的照片和视频。
 - **导入电脑端配置**：直接导入 Windows 版 gotohp 的 `gotohp.config`，保留账号和上传设置。应用还提供「复制登录地址」和电脑端登录说明。
 
-## 实机截图
+## 实机测试
 
-以下是 **iPhone 12 Pro（iOS 15.7）** 的实机运行画面。点击图片可查看原尺寸。
+**v0.13.0 已在 iPhone 12 Pro（iOS 15.7）上通过实机测试。** 一次增量同步处理了 26 项：补传 1 项，索引跳过 25 项，失败待重试 0 项。
 
-| 上传首页 | 连接 Google Photos | 上传设置 |
+点击截图可查看原尺寸。
+
+| 上传首页 | 同步方式 | 查重与补传进度 |
 | :---: | :---: | :---: |
-| [<img src="docs/screenshots/upload-home.png" alt="上传首页" width="230">](docs/screenshots/upload-home.png) | [<img src="docs/screenshots/google-photos-sign-in.png" alt="连接 Google Photos" width="230">](docs/screenshots/google-photos-sign-in.png) | [<img src="docs/screenshots/upload-settings.png" alt="上传设置" width="230">](docs/screenshots/upload-settings.png) |
+| [<img src="docs/screenshots/upload-home.png" alt="上传首页" width="230">](docs/screenshots/upload-home.png) | [<img src="docs/screenshots/sync-options.png" alt="选择增量同步或完整复查" width="230">](docs/screenshots/sync-options.png) | [<img src="docs/screenshots/sync-progress.png" alt="查重与补传进度" width="230">](docs/screenshots/sync-progress.png) |
+
+| 增量同步结果 | 上传设置 |
+| :---: | :---: |
+| [<img src="docs/screenshots/sync-results.png" alt="增量同步结果：补传 1 项、索引跳过 25 项" width="230">](docs/screenshots/sync-results.png) | [<img src="docs/screenshots/upload-settings.png" alt="上传设置" width="230">](docs/screenshots/upload-settings.png) |
 
 ## 安装与使用
 
-应用面向 **iOS 15.0 及以上的 arm64 设备**，安装还需要设备和系统版本支持 [TrollStore](https://github.com/opa334/TrollStore)。上方截图来自早期版本；v0.13.0 的增量同步仍待 iPhone 真机验证。
+应用面向 **iOS 15.0 及以上的 arm64 设备**，安装还需要设备和系统版本支持 [TrollStore](https://github.com/opa334/TrollStore)。
 
-1. 构建并下载下面的 `gotohp.ipa`，传到 iPhone，用 TrollStore 打开并安装。沿用早期 iOS 版的 Bundle ID，可以覆盖安装。
+1. 从 [Releases](https://github.com/laixiaoyu-v/gotohp-for-ios/releases) 的 **Assets** 下载 `gotohp.ipa`，也可按下文从源码构建。将 IPA 传到 iPhone，用 TrollStore 打开并安装。沿用早期 iOS 版的 Bundle ID，可以覆盖安装。
 2. 在电脑端 gotohp 添加账号后，将 `%APPDATA%\gotohp\gotohp.config` 私下传到手机。在应用中点「导入电脑端 gotohp.config」，从「文件」App 选择它。也可以点「添加 Google 账号」，按页面提示完成登录。配置含账号凭证，不要上传到仓库或贴进 Issue。
 3. 点「从相册选择照片 / 视频」并授权读取所选项目。如果只授权了部分照片，请确保要上传的项目也在授权范围内。使用实况照片时，检查设置中的「配对 Apple 实况照片」是否开启，尤其是导入过旧配置时。
 
